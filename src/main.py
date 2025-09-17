@@ -7,10 +7,24 @@ from marble import Marble
 # Pygame initialization 
 pygame.init()
 
+HEIGHT += 100  # Enlarge the screen height to fit the button under the container
+
 SCREEN = pygame.display.set_mode((WIDTH, HEIGHT))
+background_image = pygame.image.load('assets/background.png').convert()
+background_image = pygame.transform.scale(background_image, (WIDTH, HEIGHT))
+
+# Load shake logo for button
+shake_icon = pygame.image.load('assets/shake_icon.png').convert_alpha()
+shake_icon = pygame.transform.scale(shake_icon, (30, 30))  # Scale larger to fit bigger button
+
+# Global variables for skill
+skill_uses = 2
+shake_active = False
+shake_timer = 0
+button_rect = pygame.Rect((BOX_LEFT + BOX_RIGHT) // 2 - 80, BOX_BOTTOM + 40, 160, 40)  # Larger button
 
 def reset_game():
-    global marbles, current_type, next_type, next_next_type, current_marble, game_over, score, last_drop_time
+    global marbles, current_type, next_type, next_next_type, current_marble, game_over, score, last_drop_time, skill_uses, shake_active, shake_timer
     marbles = []
     current_type = random.randint(0, 4)
     next_type = random.randint(0, 4)
@@ -19,11 +33,14 @@ def reset_game():
     game_over = False
     score = 0
     last_drop_time = 0
+    skill_uses = 2
+    shake_active = False
+    shake_timer = 0
 
 reset_game()
 
-def draw_marble(screen, marble, color, black):
-    x, y, r = int(marble.x), int(marble.y), marble.radius
+def draw_marble(screen, marble, color, black, ox=0, oy=0):
+    x, y, r = int(marble.x + ox), int(marble.y + oy), marble.radius
     pygame.draw.circle(screen, black, (x, y), r + 2) 
     bright_color = (min(255, color[0] + 50), min(255, color[1] + 50), min(255, color[2] + 50))
     pygame.draw.circle(screen, bright_color, (x, y), r)
@@ -103,38 +120,81 @@ def draw_marble(screen, marble, color, black):
 clock = pygame.time.Clock()
 running = True
 while running:
-    SCREEN.fill(WHITE)
-
     current_time = pygame.time.get_ticks()
 
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
             running = False
-        elif event.type == pygame.MOUSEBUTTONDOWN and not game_over:
-            if current_time - last_drop_time >= DROP_DELAY:
-                current_marble.vy = 0 
-                marbles.append(current_marble)
-                current_type = next_type
-                next_type = next_next_type
-                next_next_type = random.randint(0, 4)
-                current_marble = Marble(WIDTH // 2, 80, current_type)
-                last_drop_time = current_time
         elif event.type == pygame.KEYDOWN and game_over:
             if event.key == pygame.K_SPACE:
                 reset_game()
+        elif event.type == pygame.MOUSEBUTTONDOWN:
+            mouse_pos = pygame.mouse.get_pos()
+            if not game_over:
+                if button_rect.collidepoint(mouse_pos) and skill_uses > 0:
+                    # Activate skill: jolt marbles and start shake
+                    for f in marbles:
+                        f.vx += random.uniform(-50, 50)  # Stronger horizontal impulse
+                        f.vy += random.uniform(-10, 10)  # Stronger vertical impulse
+                    skill_uses -= 1
+                    shake_active = True
+                    shake_timer = 180  # 3 seconds at 60 FPS
+                elif current_time - last_drop_time >= DROP_DELAY:
+                    # Drop marble
+                    current_marble.vy = 0 
+                    marbles.append(current_marble)
+                    current_type = next_type
+                    next_type = next_next_type
+                    next_next_type = random.randint(0, 4)
+                    current_marble = Marble(WIDTH // 2, 80, current_type)
+                    last_drop_time = current_time
 
     if game_over:
-        font = pygame.font.SysFont(None, 50)
-        text = font.render(f"Game Over - Score: {score}", True, BLACK)
-        SCREEN.blit(text, (WIDTH // 2 - 150, HEIGHT // 2))
-        
-        instruction_font = pygame.font.SysFont(None, 30)
+        SCREEN.blit(background_image, (0, 0))
+
+        # Dynamic font sizes based on screen width
+        game_over_font_size = max(20, WIDTH // 20)  # Minimum 20 for readability
+        instruction_font_size = max(15, WIDTH // 30)  # Minimum 15 for readability
+        font = pygame.font.SysFont(None, game_over_font_size)
+        instruction_font = pygame.font.SysFont(None, instruction_font_size)
+
+        # Render game over text and center it
+        game_over_text = font.render(f"Game Over - Score: {score}", True, BLACK)
+        game_over_rect = game_over_text.get_rect(center=(WIDTH // 2, HEIGHT // 2))
+
+        # Render retry instruction and center it
         instruction_text = instruction_font.render("Press SPACE to retry", True, BLACK)
-        SCREEN.blit(instruction_text, (WIDTH // 2 - 120, HEIGHT // 2 + 50))
+        instruction_rect = instruction_text.get_rect(center=(WIDTH // 2, HEIGHT // 2 + HEIGHT // 20))
+
+        # Draw semi-transparent background for better readability
+        background_rect = pygame.Surface((max(game_over_rect.width, instruction_rect.width) + 20, game_over_rect.height + instruction_rect.height + 20))
+        background_rect.set_alpha(200)  # Semi-transparent (0-255)
+        background_rect.fill((255, 255, 255))  # White background
+        background_rect_pos = (WIDTH // 2 - background_rect.get_width() // 2, HEIGHT // 2 - background_rect.get_height() // 2)
+        SCREEN.blit(background_rect, background_rect_pos)
+
+        # Draw text
+        SCREEN.blit(game_over_text, game_over_rect)
+        SCREEN.blit(instruction_text, instruction_rect)
         
         pygame.display.flip()
         clock.tick(60)
         continue
+
+    # Update shake
+    if shake_active:
+        for f in marbles:
+            f.vx += random.uniform(-5, 5)  # Stronger continuous horizontal nudge
+            f.vy += random.uniform(-2, 2)  # Stronger continuous vertical nudge
+        shake_timer -= 1
+        if shake_timer <= 0:
+            shake_active = False
+
+    # Horizontal sinusoidal shake with increased amplitude
+    offset_x = int(60 * math.sin(2 * math.pi * (180 - shake_timer) / 60)) if shake_active else 0
+    offset_y = 0  # No vertical shake
+
+    SCREEN.blit(background_image, (offset_x, offset_y))
 
     # Update current marble position to follow mouse (clamped to box)
     mouse_x, _ = pygame.mouse.get_pos()
@@ -146,7 +206,7 @@ while running:
         f.x += f.vx
         f.y += f.vy
 
-        # Wall collisions (sides and bottom, no top wall)
+        # Wall collisions (sides, bottom, and top during shake)
         if f.x - f.radius < BOX_LEFT:
             f.x = BOX_LEFT + f.radius
             f.vx = -f.vx * RESTITUTION
@@ -157,6 +217,9 @@ while running:
             f.y = BOX_BOTTOM - f.radius
             f.vy = -f.vy * RESTITUTION
             f.vx *= FRICTION 
+        if shake_active and f.y - f.radius < BOX_TOP:
+            f.y = BOX_TOP + f.radius
+            f.vy = -f.vy * RESTITUTION
 
     # Handle marble-marble collisions and merges
     i = 0
@@ -210,35 +273,36 @@ while running:
                 j += 1
         i += 1
 
-    # Check game over (if any marble persists above the top line for too long)
-    for f in marbles:
-        if f.y - f.radius < BOX_TOP:
-            f.above_counter += 1
-            if f.above_counter > 120:  
-                game_over = True
-                break
-        else:
-            f.above_counter = 0
+    # Check game over (only when not shaking)
+    if not shake_active:
+        for f in marbles:
+            if f.y - f.radius < BOX_TOP:
+                f.above_counter += 1
+                if f.above_counter > 120:  
+                    game_over = True
+                    break
+            else:
+                f.above_counter = 0
 
     # Draw score
     font = pygame.font.SysFont(None, 36)
     score_text = font.render(f"Score: {score}", True, BLACK)
     SCREEN.blit(score_text, (10, 10))
 
-    # Draw the box boundaries
-    pygame.draw.line(SCREEN, BLACK, (BOX_LEFT, BOX_BOTTOM), (BOX_LEFT, BOX_TOP), 5)
-    pygame.draw.line(SCREEN, BLACK, (BOX_RIGHT, BOX_BOTTOM), (BOX_RIGHT, BOX_TOP), 5)
-    pygame.draw.line(SCREEN, BLACK, (BOX_LEFT, BOX_BOTTOM), (BOX_RIGHT, BOX_BOTTOM), 5)
-    pygame.draw.line(SCREEN, BLACK, (BOX_LEFT, BOX_TOP), (BOX_RIGHT, BOX_TOP), 2)  # Dashed top line for visibility
+    # Draw the box boundaries with offset, thicker top line during shake
+    pygame.draw.line(SCREEN, BLACK, (BOX_LEFT + offset_x, BOX_BOTTOM + offset_y), (BOX_LEFT + offset_x, BOX_TOP + offset_y), 5)
+    pygame.draw.line(SCREEN, BLACK, (BOX_RIGHT + offset_x, BOX_BOTTOM + offset_y), (BOX_RIGHT + offset_x, BOX_TOP + offset_y), 5)
+    pygame.draw.line(SCREEN, BLACK, (BOX_LEFT + offset_x, BOX_BOTTOM + offset_y), (BOX_RIGHT + offset_x, BOX_BOTTOM + offset_y), 5)
+    pygame.draw.line(SCREEN, BLACK, (BOX_LEFT + offset_x, BOX_TOP + offset_y), (BOX_RIGHT + offset_x, BOX_TOP + offset_y), 5 if shake_active else 2)  # Thicker when shaking
 
-    # Draw active marbles with marble-like designs
+    # Draw active marbles with marble-like designs and offset
     for f in marbles:
-        draw_marble(SCREEN, f, COLORS[f.type_id], BLACK)
+        draw_marble(SCREEN, f, COLORS[f.type_id], BLACK, offset_x, offset_y)
 
-    # Draw current (preview) marble with marble-like design
-    draw_marble(SCREEN, current_marble, COLORS[current_marble.type_id], BLACK)
+    # Draw current (preview) marble with marble-like design (no offset)
+    draw_marble(SCREEN, current_marble, COLORS[current_marble.type_id], BLACK, 0, 0)
 
-    # Draw preview for next two marbles
+    # Draw preview for next two marbles (no offset)
     preview_font = pygame.font.SysFont(None, 24)
     next_text = preview_font.render("Next:", True, BLACK)
     SCREEN.blit(next_text, (WIDTH - 80, 10))
@@ -246,12 +310,24 @@ while running:
     # Preview next marble (smaller scale)
     next_preview = Marble(WIDTH - 60, 50, next_type)
     next_preview.radius = 15  
-    draw_marble(SCREEN, next_preview, COLORS[next_preview.type_id], BLACK)
+    draw_marble(SCREEN, next_preview, COLORS[next_preview.type_id], BLACK, 0, 0)
     
     # Preview next-next marble (smaller scale)
     next_next_preview = Marble(WIDTH - 60, 90, next_next_type)
     next_next_preview.radius = 15 
-    draw_marble(SCREEN, next_next_preview, COLORS[next_next_preview.type_id], BLACK)
+    draw_marble(SCREEN, next_next_preview, COLORS[next_next_preview.type_id], BLACK, 0, 0)
+
+    # Draw skill button with logo (no offset)
+    if skill_uses > 0:
+        pygame.draw.rect(SCREEN, (200, 200, 200), button_rect)
+        # Draw logo on the left side of the button
+        icon_rect = shake_icon.get_rect(center=(button_rect.left + 20, button_rect.centery))
+        SCREEN.blit(shake_icon, icon_rect)
+        # Draw text centered, shifted right to accommodate logo
+        button_font = pygame.font.SysFont(None, 24)  # Larger font size
+        button_text = button_font.render(f"Shake ({skill_uses}/2)", True, BLACK)
+        text_rect = button_text.get_rect(center=(button_rect.centerx + 15, button_rect.centery))  # Shift right by 15 pixels
+        SCREEN.blit(button_text, text_rect)
 
     pygame.display.flip()
     clock.tick(60)
